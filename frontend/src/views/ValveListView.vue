@@ -14,7 +14,6 @@ import InputText from 'primevue/inputtext'
 import InputNumber from 'primevue/inputnumber'
 import ConfirmDialog from 'primevue/confirmdialog'
 import { useConfirm } from 'primevue/useconfirm'
-import Toast from 'primevue/toast'
 import { useToast } from 'primevue/usetoast'
 import IconField from 'primevue/iconfield'
 import InputIcon from 'primevue/inputicon'
@@ -109,11 +108,6 @@ function viewDetail(valve) {
   router.push({ name: 'valve-details', params: { id: valve.id } })
 }
 
-function goToTest(valve) {
-  valveStore.selectValve(valve)
-  router.push({ name: 'records', params: { id: valve.id } })
-}
-
 async function handleSubmit() {
   if (!validateForm()) {
     toast.add({ severity: 'warn', summary: 'Incomplete Form', detail: 'Please fill in all mandatory fields.', life: 3000 })
@@ -170,7 +164,6 @@ onMounted(fetchValves)
 
 <template>
   <div class="valve-list-page">
-    <Toast />
     <ConfirmDialog />
 
     <header class="list-toolbar">
@@ -201,14 +194,6 @@ onMounted(fetchValves)
         scrollHeight="flex"
         class="valve-table"
       >
-        <Column header="Image" style="width: 65px">
-          <template #body="{ data }">
-            <div class="thumb-box">
-              <img v-if="data.image_path" :src="data.image_path" class="thumb-img" alt="valve" />
-              <i v-else class="pi pi-image thumb-icon"></i>
-            </div>
-          </template>
-        </Column>
         <Column field="part_number" header="Part Number" sortable style="min-width: 140px">
           <template #body="{ data }">
             <span class="mono-bold">{{ data.part_number }}</span>
@@ -237,10 +222,9 @@ onMounted(fetchValves)
             <span>{{ data.command_type || 'Voltage' }}</span>
           </template>
         </Column>
-        <Column header="Actions" :exportable="false" style="min-width: 140px; text-align: right">
+        <Column header="Actions" :exportable="false" frozen alignFrozen="right" style="min-width: 140px; text-align: right">
           <template #body="{ data }">
             <div class="action-buttons">
-              <Button icon="pi pi-chart-line" severity="info" text title="Test in Workspace" @click="goToTest(data)" />
               <Button icon="pi pi-eye" severity="secondary" text title="View Details" @click="viewDetail(data)" />
               <Button v-if="authStore.isAdmin" icon="pi pi-pencil" severity="secondary" text title="Edit" @click="openEditDialog(data)" />
               <Button v-if="authStore.isAdmin" icon="pi pi-trash" severity="danger" text title="Delete" @click="confirmDelete(data)" />
@@ -456,4 +440,27 @@ onMounted(fetchValves)
 .w-full {
   width: 100%;
 } 
+@media (max-width: 1180px) {
+  .valve-table :deep(.p-datatable-thead > tr > th),
+  .valve-table :deep(.p-datatable-tbody > tr > td) {
+    padding: 0.5rem 0.5rem;
+  }
+  .valve-table :deep(th:not(.p-datatable-column-sorted) .p-datatable-sort-icon) {
+    display: none;
+  }
+}
+
+/* ~820 CSS px (1024x768 at 125% Windows scaling): smaller type so more of the
+   row fits before the table starts scrolling sideways. */
+@media (max-width: 900px) {
+  .valve-table :deep(.p-datatable-thead > tr > th),
+  .valve-table :deep(.p-datatable-tbody > tr > td) {
+    font-size: 0.78rem;
+    padding: 0.4rem 0.35rem;
+  }
+  .valve-table :deep(.mono-bold),
+  .valve-table :deep(.mono-val) {
+    font-size: 0.76rem;
+  }
+}
 </style>

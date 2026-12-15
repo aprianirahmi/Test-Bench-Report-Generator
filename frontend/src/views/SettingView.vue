@@ -87,39 +87,7 @@
         <section class="panel-card">
           <div class="card-title">
             <i class="pi pi-sliders-h"></i>
-            <span>System Triggers & Hydraulic Transducers</span>
-          </div>
-
-          <!-- Output Trigger -->
-          <div class="node-field-group">
-            <div class="field-meta">
-              <label>Output Trigger Node ID</label>
-              <span class="live-dot" :class="{ ok: isLiveNode('output_trigger') }"></span>
-            </div>
-            <div class="node-input-row">
-              <div class="live-pill">{{ liveValues.output_trigger ?? '-' }}</div>
-              <InputText
-                v-model="settings.output_trigger_node_id"
-                placeholder="ns=2;s=plc/app/Application/sym/PLC_PRG/output"
-                class="p-inputtext-sm node-input"
-              />
-            </div>
-          </div>
-
-          <!-- HPU Status -->
-          <div class="node-field-group">
-            <div class="field-meta">
-              <label>HPU Status Node ID</label>
-              <span class="live-dot" :class="{ ok: isLiveNode('hpu_status') }"></span>
-            </div>
-            <div class="node-input-row">
-              <div class="live-pill">{{ liveValues.hpu_status ?? '-' }}</div>
-              <InputText
-                v-model="settings.hpu_status_node_id"
-                placeholder="ns=2;s=plc/app/Application/sym/PLC_PRG/output"
-                class="p-inputtext-sm node-input"
-              />
-            </div>
+            <span>Hydraulic Transducers</span>
           </div>
 
           <!-- Pressure 1 & 2 -->
@@ -187,6 +155,22 @@
               </div>
             </div>
           </div>
+
+          <!-- Oil Temperature -->
+          <div class="node-field-group">
+            <div class="field-meta">
+              <label>Oil Temperature Node ID (&deg;C)</label>
+              <span class="live-dot" :class="{ ok: isLiveNode('oil_temp') }"></span>
+            </div>
+            <div class="node-input-row">
+              <div class="live-pill">{{ liveValues.oil_temp ?? '-' }}</div>
+              <InputText
+                v-model="settings.oil_temp_node_id"
+                placeholder="ns=2;s=testbench/sensors/oil_temp"
+                class="p-inputtext-sm node-input"
+              />
+            </div>
+          </div>
         </section>
       </div>
 
@@ -230,6 +214,66 @@
             </div>
           </div>
         </section>
+
+        <!-- Custom sensors / variables: added and renamed from here -->
+        <section class="panel-card custom-card">
+          <div class="card-title custom-title">
+            <i class="pi pi-plus-circle"></i>
+            <span>Custom Sensors &amp; Variables</span>
+            <Button
+              label="Add Sensor"
+              icon="pi pi-plus"
+              size="small"
+              text
+              class="add-sensor-btn"
+              @click="addCustomNode"
+            />
+          </div>
+
+          <div v-if="customNodes.length" class="custom-header">
+            <span class="col-lbl">Name</span>
+            <span class="col-lbl">Unit</span>
+            <span class="col-lbl">OPC UA Node ID</span>
+            <span class="col-lbl"></span>
+          </div>
+
+          <div v-for="(n, i) in customNodes" :key="n.key" class="custom-row">
+            <InputText
+              v-model="n.label"
+              :placeholder="`Sensor ${i + 1}`"
+              class="p-inputtext-sm"
+              :aria-label="`Name of ${n.key}`"
+            />
+            <InputText v-model="n.unit" placeholder="bar, °C ..." class="p-inputtext-sm" :aria-label="`Unit of ${n.key}`" />
+            <div class="node-input-row">
+              <div class="live-pill mini">{{ liveValues[n.key] ?? '-' }}</div>
+              <InputText
+                v-model="n.node_id"
+                placeholder="ns=2;s=testbench/sensors/..."
+                class="p-inputtext-sm node-input"
+                :aria-label="`Node ID of ${n.key}`"
+              />
+            </div>
+            <Button
+              icon="pi pi-trash"
+              severity="danger"
+              text
+              rounded
+              size="small"
+              :title="`Remove ${n.label || n.key}`"
+              @click="removeCustomNode(i)"
+            />
+          </div>
+
+          <p v-if="!customNodes.length" class="custom-empty">
+            No custom sensors yet. Add one to record an extra signal (for example pilot pressure or tank level)
+            and select it as a chart axis in the Test Workspace.
+          </p>
+          <p class="custom-hint">
+            Changes apply after <strong>Save Settings</strong>. Renaming keeps the recorded data; removing a sensor stops
+            recording it, but existing records keep their values.
+          </p>
+        </section>
       </div>
     </div>
   </div>
@@ -250,12 +294,11 @@ const isConnected = ref(false)
 let pollingTimer = null
 
 const liveValues = reactive({
-  output_trigger: "-",
-  hpu_status: "-",
   pressure_1: "-",
   pressure_2: "-",
   flow_1: "-",
   flow_2: "-",
+  oil_temp: "-",
   command_1: "-", feedback_1: "-",
   command_2: "-", feedback_2: "-",
   command_3: "-", feedback_3: "-",
@@ -263,6 +306,39 @@ const liveValues = reactive({
   command_5: "-", feedback_5: "-",
   command_6: "-", feedback_6: "-",
 })
+
+// Custom sensors, edited as a list and stored as JSON in settings.custom_nodes.
+// Each key (custom_1, custom_2, ...) is assigned once and never reused, so
+// renaming a sensor keeps its recorded data attached.
+const customNodes = ref([])
+
+function parseCustomNodes(raw) {
+  try {
+    const list = JSON.parse(raw || "[]")
+    return Array.isArray(list)
+      ? list
+          .filter((n) => n && /^custom_\d+$/.test(n.key))
+          .map((n) => ({ key: n.key, label: n.label || "", unit: n.unit || "", node_id: n.node_id || "" }))
+      : []
+  } catch (e) {
+    return []
+  }
+}
+
+function addCustomNode() {
+  const used = customNodes.value.map((n) => Number(n.key.split("_")[1]) || 0)
+  const next = Math.max(0, highestCustomKey.value, ...used) + 1
+  highestCustomKey.value = next
+  customNodes.value.push({ key: `custom_${next}`, label: "", unit: "", node_id: "" })
+}
+
+function removeCustomNode(i) {
+  customNodes.value.splice(i, 1)
+}
+
+// Highest key ever seen in this session, so a removed key is not handed out
+// again before the page is reloaded.
+const highestCustomKey = ref(0)
 
 const settings = reactive({
   opc_endpoint: "opc.tcp://127.0.0.1:4840",
@@ -276,6 +352,7 @@ const settings = reactive({
   pressure_node_2: "",
   flow_node_1: "ns=2;s=testbench/sensors/flow",
   flow_node_2: "",
+  oil_temp_node_id: "",
   command_node_1: "ns=2;s=testbench/sensors/command",
   feedback_node_1: "ns=2;s=testbench/sensors/feedback",
   command_node_2: "", feedback_node_2: "",
@@ -283,6 +360,7 @@ const settings = reactive({
   command_node_4: "", feedback_node_4: "",
   command_node_5: "", feedback_node_5: "",
   command_node_6: "", feedback_node_6: "",
+  custom_nodes: "[]",
 })
 
 function isLiveNode(key) {
@@ -299,6 +377,7 @@ async function pollLiveTelemetry() {
       liveValues.pressure_2 = d.pressure_2 != null ? Number(d.pressure_2).toFixed(1) : "-"
       liveValues.flow_1 = d.flow != null ? Number(d.flow).toFixed(1) : "-"
       liveValues.flow_2 = d.flow_2 != null ? Number(d.flow_2).toFixed(1) : "-"
+      liveValues.oil_temp = d.oil_temp != null ? Number(d.oil_temp).toFixed(1) : "-"
 
       liveValues.command_1 = d.command != null ? Number(d.command).toFixed(1) : "-"
       liveValues.feedback_1 = d.feedback != null ? Number(d.feedback).toFixed(1) : "-"
@@ -308,8 +387,10 @@ async function pollLiveTelemetry() {
         liveValues[`feedback_${ch}`] = d[`feedback_${ch}`] != null ? Number(d[`feedback_${ch}`]).toFixed(1) : "-"
       }
 
-      liveValues.output_trigger = d.output != null ? (d.output ? "TRUE" : "FALSE") : "-"
-      liveValues.hpu_status = d.hpu_active != null ? (d.hpu_active ? "ACTIVE" : "OFF") : "-"
+      for (const n of customNodes.value) {
+        const v = d[n.key]
+        liveValues[n.key] = v != null && Number.isFinite(Number(v)) ? Number(v).toFixed(1) : v != null ? String(v) : "-"
+      }
     }
   } catch (e) {}
 }
@@ -319,6 +400,8 @@ async function fetchSettings() {
     const res = await api.get("/settings")
     if (res.data) {
       Object.assign(settings, res.data)
+      customNodes.value = parseCustomNodes(res.data.custom_nodes)
+      highestCustomKey.value = Math.max(0, ...customNodes.value.map((n) => Number(n.key.split("_")[1]) || 0))
       if (!settings.pressure_node_1 && res.data.pressure_node_id) {
         settings.pressure_node_1 = res.data.pressure_node_id
       }
@@ -333,7 +416,8 @@ async function fetchSettings() {
       }
     }
     const statusRes = await api.get("/opcua/status")
-    isConnected.value = statusRes.data?.connected || false
+    // The backend reports the OPC UA server state as "server".
+    isConnected.value = Boolean(statusRes.data?.server ?? statusRes.data?.connected)
   } catch (err) {
     console.error("Failed to load settings:", err)
   }
@@ -342,7 +426,16 @@ async function fetchSettings() {
 async function saveSettings() {
   isSaving.value = true
   try {
-    await api.put("/settings", settings)
+    settings.custom_nodes = JSON.stringify(
+      customNodes.value.map((n) => ({
+        key: n.key,
+        label: n.label.trim() || n.key,
+        unit: n.unit.trim(),
+        node_id: n.node_id.trim(),
+      })),
+    )
+    const res = await api.put("/settings", settings)
+    if (res?.data?.custom_nodes !== undefined) customNodes.value = parseCustomNodes(res.data.custom_nodes)
     toast.add({
       severity: "success",
       summary: "Settings Saved",
@@ -415,9 +508,9 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  background: rgba(239, 68, 68, 0.12);
-  border: 1px solid rgba(239, 68, 68, 0.35);
-  color: #ef4444;
+  background: rgba(237, 0, 7, 0.12);
+  border: 1px solid rgba(237, 0, 7, 0.35);
+  color: #ed0007;
   padding: 0.25rem 0.65rem;
   border-radius: 9999px;
   font-size: 0.75rem;
@@ -425,9 +518,9 @@ onBeforeUnmount(() => {
 }
 
 .connection-status-pill.connected {
-  background: rgba(16, 185, 129, 0.12);
-  border-color: rgba(16, 185, 129, 0.35);
-  color: #10b981;
+  background: rgba(0, 200, 247, 0.12);
+  border-color: rgba(0, 200, 247, 0.35);
+  color: #00c8f7;
 }
 
 .status-dot {
@@ -560,11 +653,11 @@ onBeforeUnmount(() => {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #ef4444;
+  background: #ed0007;
 }
 
 .live-dot.ok {
-  background: #10b981;
+  background: #00c8f7;
 }
 
 .node-input-row {
@@ -706,4 +799,37 @@ onBeforeUnmount(() => {
     flex-direction: column;
   }
 }
-</style>
+/* Custom sensors */
+.custom-title {
+  justify-content: flex-start;
+}
+.add-sensor-btn {
+  margin-left: auto;
+  padding: 0.15rem 0.5rem;
+  font-size: 0.75rem;
+}
+.custom-header,
+.custom-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) 5.5rem minmax(0, 2fr) 2rem;
+  gap: 0.45rem;
+  align-items: center;
+}
+.custom-header .col-lbl {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+.custom-row :deep(.p-inputtext) {
+  width: 100%;
+  min-width: 0;
+}
+.custom-empty,
+.custom-hint {
+  margin: 0;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+</style>

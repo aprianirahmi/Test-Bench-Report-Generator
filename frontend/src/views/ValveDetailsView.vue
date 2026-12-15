@@ -59,12 +59,6 @@ function openDatasheet() {
   window.open(datasheetUrl.value, "_blank", "noopener")
 }
 
-function goToRecords() {
-  if (valve.value) {
-    router.push({ name: 'records', params: { id: valve.value.id } })
-  }
-}
-
 const imageUrl = computed(() => {
   if (!valve.value?.image_path) return null
   if (valve.value.image_path.startsWith("http")) return valve.value.image_path
@@ -180,12 +174,6 @@ watch(
             class="action-btn"
             :disabled="!datasheetUrl"
             @click="openDatasheet"
-          />
-          <Button
-            label="Open in Test Workspace"
-            icon="pi pi-chart-line"
-            class="action-btn"
-            @click="goToRecords"
           />
         </div>
       </section>
@@ -323,8 +311,8 @@ watch(
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #10b981;
-  box-shadow: 0 0 8px rgba(16, 185, 129, 0.4);
+  background: var(--rexroth-6);
+  box-shadow: 0 0 8px rgba(0, 200, 247, 0.45);
 }
 
 /* Empty State */
@@ -442,7 +430,7 @@ watch(
 }
 
 .p-dark .badge-brand {
-  color: #001524;
+  color: var(--rexroth-3);
 }
 
 .overview-actions {
@@ -552,4 +540,4 @@ watch(
     overflow-y: visible;
   }
 }
-</style>
+</style>

@@ -207,6 +207,7 @@ func GetOpcData(db *gorm.DB) gin.HandlerFunc {
 		p2 := readNode(s.PressureNode2)
 		f1 := readNode(s.FlowNode1)
 		f2 := readNode(s.FlowNode2)
+		oilTemp := readNode(s.OilTempNodeID)
 
 		cmd1 := readNode(s.CommandNode1)
 		fb1 := readNode(s.FeedbackNode1)
@@ -221,10 +222,7 @@ func GetOpcData(db *gorm.DB) gin.HandlerFunc {
 		cmd6 := readNode(s.CommandNode6)
 		fb6 := readNode(s.FeedbackNode6)
 
-		out := readNode(s.OutputTriggerNodeID)
-		hpu := readNode(s.HpuStatusNodeID)
-
-		c.JSON(http.StatusOK, gin.H{
+		resp := gin.H{
 			// Primary channel aliases
 			"pressure": p1,
 			"flow":     f1,
@@ -236,6 +234,7 @@ func GetOpcData(db *gorm.DB) gin.HandlerFunc {
 			"pressure_2": p2,
 			"flow_1":     f1,
 			"flow_2":     f2,
+			"oil_temp":   oilTemp,
 
 			// Channels 1 - 6
 			"command_1": cmd1, "feedback_1": fb1,
@@ -244,75 +243,14 @@ func GetOpcData(db *gorm.DB) gin.HandlerFunc {
 			"command_4": cmd4, "feedback_4": fb4,
 			"command_5": cmd5, "feedback_5": fb5,
 			"command_6": cmd6, "feedback_6": fb6,
-
-			"output":     out,
-			"hpu_active": hpu,
-		})
-	}
-}
-
-func writeBoolNode(db *gorm.DB, value bool) error {
-	var s models.Settings
-	db.First(&s, 1)
-
-	if s.OutputTriggerNodeID == "" {
-		return fmt.Errorf("output Node ID is not configured")
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-
-	client, err := getPersistentClient(ctx, s)
-	if err != nil {
-		return err
-	}
-
-	id, err := ua.ParseNodeID(s.OutputTriggerNodeID)
-	if err != nil {
-		return fmt.Errorf("invalid Output Node ID format")
-	}
-
-	v, _ := ua.NewVariant(value)
-	req := &ua.WriteRequest{
-		NodesToWrite: []*ua.WriteValue{
-			{
-				NodeID:      id,
-				AttributeID: ua.AttributeIDValue,
-				Value: &ua.DataValue{
-					EncodingMask: ua.DataValueValue,
-					Value:        v,
-				},
-			},
-		},
-	}
-
-	res, err := client.Write(ctx, req)
-	if err != nil {
-		return err
-	}
-	if len(res.Results) == 0 || res.Results[0] != ua.StatusOK {
-		return fmt.Errorf("OPC UA write failed with status: %v", res.Results[0])
-	}
-	return nil
-}
-
-func StartOutput(db *gorm.DB) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if err := writeBoolNode(db, true); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
 		}
-		c.JSON(http.StatusOK, gin.H{"status": "active"})
-	}
-}
 
-func StopOutput(db *gorm.DB) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if err := writeBoolNode(db, false); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
+		// User-defined sensors from Settings, keyed custom_1, custom_2, ...
+		for _, n := range parseCustomNodes(s.CustomNodes) {
+			resp[n.Key] = readNode(n.NodeID)
 		}
-		c.JSON(http.StatusOK, gin.H{"status": "stopped"})
+
+		c.JSON(http.StatusOK, resp)
 	}
 }
 
@@ -374,7 +312,6 @@ func GetOpcStatus(db *gorm.DB) gin.HandlerFunc {
 		status["feedback"] = checkNode(s.FeedbackNode1)
 		status["pressure"] = checkNode(s.PressureNode1)
 		status["flow"] = checkNode(s.FlowNode1)
-		status["output"] = checkNode(s.OutputTriggerNodeID)
 
 		c.JSON(http.StatusOK, status)
 	}
