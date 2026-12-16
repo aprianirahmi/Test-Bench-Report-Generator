@@ -64,6 +64,7 @@ const commandTypeOptions = [
   "Current (4-20mA)",
   "Current (0-20mA)",
   "Current (0-1300mA)",
+  "ON/OFF",
 ];
 
 const form = reactive({ ...emptyForm });

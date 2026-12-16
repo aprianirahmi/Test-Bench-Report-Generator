@@ -132,11 +132,12 @@ export function axisOptions(catalog, { includeTime = false } = {}) {
   return includeTime ? [{ label: "Time", value: TIME_KEY, group: "Time" }, ...opts] : opts;
 }
 
+// Default layout: every chart over time; Y may hold several signals.
 export const DEFAULT_CHARTS = [
-  { x: TIME_KEY, y: "pressure_1" },
-  { x: TIME_KEY, y: "flow_1" },
-  { x: "command_1", y: "feedback_1" },
-  { x: "command_1", y: "flow_1" },
+  { x: TIME_KEY, ys: ["pressure_1"], y: "pressure_1" },
+  { x: TIME_KEY, ys: ["flow_1"], y: "flow_1" },
+  { x: TIME_KEY, ys: ["command_1", "feedback_1"], y: "command_1" },
+  { x: TIME_KEY, ys: ["flow_1", "command_1"], y: "flow_1" },
 ];
 
 export function toNumberOrNull(v) {

@@ -113,3 +113,12 @@ export function deleteRecordingDraft() {
 }
 
 export default api;
+
+// --- Accounts (admin only) ---
+export function listUsers() {
+  return api.get("/users");
+}
+// currentPassword is required for the admin's own account only.
+export function changePassword(username, currentPassword, newPassword) {
+  return api.put("/users/password", { username, current_password: currentPassword, new_password: newPassword });
+}

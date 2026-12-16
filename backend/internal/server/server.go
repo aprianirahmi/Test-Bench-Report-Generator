@@ -8,6 +8,7 @@ package server
 
 import (
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -49,6 +50,10 @@ func New(distFS fs.FS) (*gin.Engine, func(), error) {
 	_ = os.MkdirAll("./images", os.ModePerm)
 	_ = os.MkdirAll("./datasheets", os.ModePerm)
 
+	// Panics inside a request are recovered by gin.Default(); also send their
+	// stack to the log output (logs\app.log in the desktop app, which has no
+	// console). Must be set before gin.Default() creates its Recovery.
+	gin.DefaultErrorWriter = io.MultiWriter(os.Stderr, log.Writer())
 	router := gin.Default()
 
 	// CORS for local development: the Vite dev server (:5173) calls this
@@ -71,6 +76,10 @@ func New(distFS fs.FS) (*gin.Engine, func(), error) {
 		// Health & Auth
 		api.GET("/ping", controllers.Ping)
 		api.POST("/login", controllers.Login(db))
+
+		// Accounts: only admin changes passwords (own account or an operator's).
+		api.GET("/users", middleware.AuthRequired(), middleware.AdminOnly(), controllers.ListUsers(db))
+		api.PUT("/users/password", middleware.AuthRequired(), middleware.AdminOnly(), controllers.ChangePassword(db))
 
 		// Valve Master Data
 		api.GET("/valves", controllers.GetValves(db))
@@ -95,6 +104,11 @@ func New(distFS fs.FS) (*gin.Engine, func(), error) {
 		api.POST("/records", middleware.AuthRequired(), controllers.SaveTestRecord(db))
 		api.PUT("/records/:id/report", middleware.AuthRequired(), controllers.SaveRecordReport(db))
 		api.DELETE("/records/:id", middleware.AuthRequired(), middleware.AdminOnly(), controllers.DeleteTestRecord(db))
+
+		// Generated files (report PDF, raw data PDF, CSV): Save As dialog in the
+		// desktop app, else the exports\ folder.
+		api.POST("/exports", middleware.AuthRequired(), controllers.SaveExport)
+		api.GET("/exports/:id", middleware.AuthRequired(), controllers.ExportStatus)
 
 		// Unsaved recording of the logged-in user (autosave while recording).
 		api.GET("/recording-draft", middleware.AuthRequired(), controllers.GetRecordingDraft(db))

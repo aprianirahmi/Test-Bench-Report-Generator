@@ -1,9 +1,16 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { useAuthStore } from '../stores/auth'
 import { useRecordingStore } from '../stores/recording'
+import { changePassword, listUsers } from '../services/api'
+import Menu from 'primevue/menu'
+import Dialog from 'primevue/dialog'
+import Dropdown from 'primevue/dropdown'
+import Password from 'primevue/password'
+import Button from 'primevue/button'
+import { useToast } from 'primevue/usetoast'
 
 defineEmits(['toggle-sidebar'])
 
@@ -22,6 +29,57 @@ const roleLabel = computed(() => {
   if (!role) return ''
   return role.charAt(0).toUpperCase() + role.slice(1)
 })
+
+// --- Account menu (admin): change the admin or operator password ---
+const toast = useToast()
+const accountMenu = ref(null)
+const menuItems = [{ label: 'Change Password', icon: 'pi pi-key', command: () => openPasswordDialog() }]
+function toggleAccountMenu(e) {
+  if (authStore.isAdmin) accountMenu.value.toggle(e)
+}
+
+const pwDialog = ref(false)
+const users = ref([])
+const pw = reactive({ username: '', current: '', next: '', confirm: '' })
+const pwError = ref('')
+const saving = ref(false)
+const isSelf = computed(() => pw.username === authStore.user?.username)
+const userOptions = computed(() =>
+  users.value.map((u) => ({
+    label: `${u.username} (${u.role})${u.username === authStore.user?.username ? ' · you' : ''}`,
+    value: u.username,
+    disabled: u.username !== authStore.user?.username && u.role !== 'operator',
+  })),
+)
+
+async function openPasswordDialog() {
+  Object.assign(pw, { username: authStore.user?.username || '', current: '', next: '', confirm: '' })
+  pwError.value = ''
+  pwDialog.value = true
+  try {
+    users.value = (await listUsers()).data || []
+  } catch (e) {
+    users.value = authStore.user ? [{ username: authStore.user.username, role: authStore.user.role }] : []
+  }
+}
+
+async function submitPassword() {
+  pwError.value = ''
+  if (!pw.username) return (pwError.value = 'Choose an account.')
+  if (isSelf.value && !pw.current) return (pwError.value = 'Enter your current password.')
+  if (pw.next.length < 6) return (pwError.value = 'The new password needs at least 6 characters.')
+  if (pw.next !== pw.confirm) return (pwError.value = 'The new passwords do not match.')
+  saving.value = true
+  try {
+    await changePassword(pw.username, isSelf.value ? pw.current : '', pw.next)
+    pwDialog.value = false
+    toast.add({ severity: 'success', summary: 'Password Changed', detail: `New password saved for ${pw.username}.`, life: 4000 })
+  } catch (e) {
+    pwError.value = e.response?.data?.error || 'The password could not be changed.'
+  } finally {
+    saving.value = false
+  }
+}
 
 const pageTitle = computed(() => {
   switch (route.name) {
@@ -73,15 +131,106 @@ const pageTitle = computed(() => {
       <button class="icon-btn">
         <i class="pi pi-bell"></i>
       </button>
-      <div class="profile">
+      <button
+        type="button"
+        class="profile"
+        :class="{ clickable: authStore.isAdmin }"
+        :title="authStore.isAdmin ? 'Account' : roleLabel"
+        aria-haspopup="true"
+        @click="toggleAccountMenu"
+      >
         <i class="pi pi-user-circle"></i>
         <span>{{ roleLabel }}</span>
-      </div>
+        <i v-if="authStore.isAdmin" class="pi pi-chevron-down profile-caret"></i>
+      </button>
+      <Menu ref="accountMenu" :model="menuItems" :popup="true" />
     </div>
+
+    <Dialog v-model:visible="pwDialog" header="Change Password" :modal="true" :style="{ width: '26rem' }" :breakpoints="{ '600px': '92vw' }">
+      <form class="pw-form" @submit.prevent="submitPassword">
+        <div class="pw-field">
+          <label for="pw-user">Account</label>
+          <Dropdown
+            v-model="pw.username"
+            inputId="pw-user"
+            :options="userOptions"
+            optionLabel="label"
+            optionValue="value"
+            optionDisabled="disabled"
+            class="w-full"
+            @change="pw.current = ''"
+          />
+          <small class="pw-hint">Admin can change their own password and the operator password.</small>
+        </div>
+        <div v-if="isSelf" class="pw-field">
+          <label for="pw-current">Current Password</label>
+          <Password v-model="pw.current" inputId="pw-current" :feedback="false" toggleMask fluid autocomplete="current-password" />
+        </div>
+        <div class="pw-field">
+          <label for="pw-new">New Password</label>
+          <Password v-model="pw.next" inputId="pw-new" :feedback="false" toggleMask fluid autocomplete="new-password" />
+          <small class="pw-hint">At least 6 characters.</small>
+        </div>
+        <div class="pw-field">
+          <label for="pw-confirm">Confirm New Password</label>
+          <Password v-model="pw.confirm" inputId="pw-confirm" :feedback="false" toggleMask fluid autocomplete="new-password" />
+        </div>
+        <p v-if="pwError" class="pw-error"><i class="pi pi-exclamation-triangle"></i> {{ pwError }}</p>
+        <button type="submit" hidden></button>
+      </form>
+      <template #footer>
+        <Button label="Cancel" text @click="pwDialog = false" />
+        <Button label="Save Password" icon="pi pi-check" :loading="saving" @click="submitPassword" />
+      </template>
+    </Dialog>
   </header>
 </template>
 
 <style scoped>
+button.profile {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: default;
+}
+button.profile.clickable {
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 0.3rem 0.5rem;
+}
+button.profile.clickable:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.profile i.profile-caret {
+  font-size: 0.7rem;
+  opacity: 0.8;
+}
+.pw-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+.pw-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.pw-field label {
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+.pw-hint {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+.pw-error {
+  margin: 0;
+  color: #dc2626;
+  font-size: 0.82rem;
+}
+.w-full {
+  width: 100%;
+}
 .rec-pill {
   display: inline-flex;
   align-items: center;

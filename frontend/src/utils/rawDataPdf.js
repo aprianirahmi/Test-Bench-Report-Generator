@@ -60,7 +60,8 @@ function renderChartImage(samples, cfg, catalog, index, widthPx, heightPx) {
  * @param {object|null} p.job repair job, null for manual testing
  * @param {Date} p.startedAt  recording start time
  */
-export function downloadRawDataPdf({ samples, charts, catalog, job, startedAt }) {
+// Returns { blob, fileName }; the caller saves it (utils/saveFile).
+export function buildRawDataPdf({ samples, charts, catalog, job, startedAt }) {
   const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4", compress: true });
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
@@ -164,7 +165,7 @@ export function downloadRawDataPdf({ samples, charts, catalog, job, startedAt })
     doc.text(`Page ${p} of ${total}`, pageW - margin, pageH - 5, { align: "right" });
   }
 
-  const fileName = sessionFileName(first || new Date(), job, "pdf");
-  doc.save(fileName);
-  return fileName;
+  // Same name as the CSV of this session (both use the recording start).
+  const fileName = sessionFileName(startedAt || first || new Date(), job, "pdf");
+  return { blob: doc.output("blob"), fileName };
 }

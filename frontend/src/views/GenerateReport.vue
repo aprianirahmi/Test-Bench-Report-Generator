@@ -9,13 +9,15 @@ import { confirmDeleteRecord } from "../utils/recordDelete";
 import { STATUS_OPTIONS } from "../utils/reportStatus";
 import InputText from "primevue/inputtext";
 import Dropdown from "primevue/dropdown";
+import MultiSelect from "primevue/multiselect";
 import Button from "primevue/button";
 import { useToast } from "primevue/usetoast";
 import rexrothLogo from "../assets/Bosch_Rexroth-Logo.wine.svg";
 import { BASE_SENSORS, LEGACY_SENSORS, TIME_KEY, axisOptions, discoverSensors, normaliseCustom, sensorLabel, toNumberOrNull } from "../utils/sensors";
-import { buildChartData, buildChartOptions, chartTitle, findSensor, isTimeChart } from "../utils/chartBuild";
+import { buildChartData, buildChartOptions, canAddY, chartTitle, chartYs, findSensor, isTimeChart, normaliseChart } from "../utils/chartBuild";
 import { LIGHT_CHART } from "../utils/chartTheme";
 import { formatDate, formatDateTime, repairJobLabel } from "../utils/format";
+import { isDesktopApp, saveErrorText, saveFile, savedToast } from "../utils/saveFile";
 
 import { Line, Scatter } from "vue-chartjs";
 import {
@@ -183,7 +185,7 @@ const recordCatalog = computed(() => allCatalog.value.filter((s) => hasData(s.ke
 // value, so a record with empty channels still shows its charts (empty).
 const metaChartKeys = computed(() => {
   const charts = Array.isArray(recordMeta.value.charts) ? recordMeta.value.charts : [];
-  return new Set(charts.flatMap((c) => [c?.x, c?.y]).filter(Boolean));
+  return new Set(charts.flatMap((c) => [c?.x, ...chartYs(c)]).filter(Boolean));
 });
 const chartCatalog = computed(() => allCatalog.value.filter((s) => hasData(s.key) || metaChartKeys.value.has(s.key)));
 // False when every sensor in the record is empty (manual commands do not count):
@@ -214,13 +216,18 @@ function firstAvailable(keys) {
 function defaultChartsFor() {
   const fromMeta = Array.isArray(recordMeta.value.charts) ? recordMeta.value.charts : [];
   const known = (k) => k === TIME_KEY || chartCatalog.value.some((s) => s.key === k);
-  const valid = fromMeta.filter((c) => c && known(c.x) && known(c.y) && c.y !== TIME_KEY).slice(0, 4);
-  if (valid.length) return valid.map((c) => ({ x: c.x, y: c.y }));
+  // Saved layout: { x, ys } or the older { x, y }; unknown signals are dropped.
+  const valid = fromMeta
+    .filter((c) => c && known(c.x || TIME_KEY))
+    .map((c) => normaliseChart({ x: c.x, ys: chartYs(c).filter(known) }))
+    .filter((c) => c.ys.length)
+    .slice(0, 4);
+  if (valid.length) return valid;
   // Older records: pressure, flow and command over time.
   const p = firstAvailable(["pressure", "pressure_1"]);
   const f = firstAvailable(["flow", "flow_1"]);
   const c = firstAvailable(["command", "command_1"]);
-  const out = [p, f, c].filter(Boolean).map((y) => ({ x: TIME_KEY, y }));
+  const out = [p, f, c].filter(Boolean).map((y) => normaliseChart({ x: TIME_KEY, ys: [y] }));
   return out.length ? out : [];
 }
 
@@ -228,10 +235,13 @@ watch(selectedRecord, () => {
   const defaults = defaultChartsFor();
   // Keep 4 slots so raising the chart count has something sensible to show:
   // spare slots plot sensors not used yet, over time.
-  const used = new Set(defaults.map((c) => c.y));
+  const used = new Set(defaults.flatMap((c) => c.ys));
   const spare = chartCatalog.value.map((s) => s.key).filter((k) => !used.has(k));
   const slots = [...defaults];
-  while (slots.length < 4) slots.push({ x: TIME_KEY, y: spare.shift() || defaults[0]?.y || chartCatalog.value[0]?.key || "pressure_1" });
+  while (slots.length < 4) {
+    const y = spare.shift() || defaults[0]?.ys[0] || chartCatalog.value[0]?.key || "pressure_1";
+    slots.push(normaliseChart({ x: TIME_KEY, ys: [y] }));
+  }
   chartConfigs.value = slots;
   chartCount.value = Math.max(1, defaults.length);
   pressureChannel.value = pressureChannelOptions.value[0]?.value || null;
@@ -282,6 +292,24 @@ const pressureVerification = computed(() =>
   verify(peakPressure.value, Number(reference.value?.max_pressure || 0), "No Pressure (Failed)", "Invalid Ref"),
 );
 const flowVerification = computed(() => verify(peakFlow.value, Number(reference.value?.max_flow || 0), "No Flow (Failed)", "Not Configured"));
+
+// Y holds 1 to 3 signals with at most two units; clearing all keeps the chart.
+function setYs(i, value) {
+  const next = [];
+  for (const k of Array.isArray(value) ? value : []) {
+    if (k && canAddY({ ys: next }, k, chartCatalog.value)) next.push(k);
+  }
+  // A new copy also makes the picker show the kept signals again.
+  chartConfigs.value[i] = normaliseChart(next.length ? { x: chartConfigs.value[i].x, ys: next } : chartConfigs.value[i]);
+}
+// A signal used as X is taken out of Y.
+function setX(i, value) {
+  const c = chartConfigs.value[i];
+  let ys = chartYs(c).filter((k) => k !== value);
+  if (!ys.length) ys = c.x && c.x !== TIME_KEY ? [c.x] : chartYs(c);
+  chartConfigs.value[i] = normaliseChart({ x: value || TIME_KEY, ys });
+}
+const yDisabled = (i) => (opt) => !canAddY(chartConfigs.value[i], opt.value, chartCatalog.value);
 
 const pressureChannelLabel = computed(() => findSensor(recordCatalog.value, pressureChannel.value || "").label);
 const flowChannelLabel = computed(() => findSensor(recordCatalog.value, flowChannel.value || "").label);
@@ -359,7 +387,67 @@ async function generatePDF() {
     saving.value = false;
   }
   await nextTick();
-  window.print();
+  // Plain browser: the print dialog (print or "Save as PDF").
+  if (!isDesktopApp()) {
+    window.print();
+    return;
+  }
+  // Desktop app: build the PDF here and save it through the backend; the
+  // WebView2 print dialog is not used (see utils/saveFile).
+  saving.value = true;
+  try {
+    const blob = await renderReportPdf();
+    const job = rec.repair_job || reference.value || {};
+    const fileName = `${rec.report_doc_number || "TestReport"}_${job.job_number || (rec.test_mode === "manual" ? "Manual" : "Record")}.pdf`;
+    const saved = await saveFile(blob, fileName);
+    toast.add(savedToast("Report PDF", saved));
+  } catch (error) {
+    console.error("Report PDF failed:", error);
+    toast.add({ severity: "error", summary: "PDF Failed", detail: saveErrorText(error, "Could not build or save the report PDF."), life: 6000 });
+  } finally {
+    saving.value = false;
+  }
+}
+
+// Renders the A4 paper (as it prints: no preview scaling, 210 x 297 mm) to an
+// image and places it on one A4 PDF page.
+async function renderReportPdf() {
+  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
+  const canvas = await html2canvas(paperRef.value, {
+    scale: 2.5,
+    backgroundColor: "#ffffff",
+    useCORS: true,
+    logging: false,
+    onclone: (doc) => {
+      const paper = doc.getElementById("print-area");
+      if (!paper) return;
+      const scaler = paper.parentElement;
+      if (scaler) Object.assign(scaler.style, { width: "auto", height: "auto" });
+      Object.assign(paper.style, {
+        transform: "none",
+        boxShadow: "none",
+        border: "none",
+        margin: "0",
+        padding: "10mm 15mm",
+        width: "210mm",
+        height: "297mm",
+        minHeight: "297mm",
+        maxHeight: "297mm",
+        overflow: "hidden",
+      });
+    },
+  });
+  const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
+  const pageW = 210;
+  const pageH = 297;
+  let w = pageW;
+  let h = (canvas.height * pageW) / canvas.width;
+  if (h > pageH) {
+    h = pageH;
+    w = (canvas.width * pageH) / canvas.height;
+  }
+  pdf.addImage(canvas.toDataURL("image/jpeg", 0.92), "JPEG", (pageW - w) / 2, 0, w, h);
+  return pdf.output("blob");
 }
 
 function deleteSelectedRecord() {
@@ -546,11 +634,24 @@ onBeforeUnmount(() => resizeObserver && resizeObserver.disconnect());
             <span class="chart-no">{{ i + 1 }}</span>
             <div class="field">
               <label :for="`rep-${i}-y`">Y</label>
-              <Dropdown v-model="chartConfigs[i].y" :inputId="`rep-${i}-y`" :options="yOptions" optionLabel="label" optionValue="value" class="w-full" />
+              <MultiSelect
+                :modelValue="chartConfigs[i].ys"
+                :inputId="`rep-${i}-y`"
+                :options="yOptions"
+                optionLabel="label"
+                optionValue="value"
+                :optionDisabled="yDisabled(i)"
+                :maxSelectedLabels="2"
+                selectedItemsLabel="{0} signals"
+                :showToggleAll="false"
+                class="w-full"
+                title="Up to 3 signals, at most 2 units"
+                @update:modelValue="(v) => setYs(i, v)"
+              />
             </div>
             <div class="field">
               <label :for="`rep-${i}-x`">X</label>
-              <Dropdown v-model="chartConfigs[i].x" :inputId="`rep-${i}-x`" :options="xOptions" optionLabel="label" optionValue="value" class="w-full" />
+              <Dropdown :modelValue="chartConfigs[i].x" @update:modelValue="(v) => setX(i, v)" :inputId="`rep-${i}-x`" :options="xOptions" optionLabel="label" optionValue="value" class="w-full" />
             </div>
           </div>
         </template>
@@ -909,7 +1010,8 @@ onBeforeUnmount(() => resizeObserver && resizeObserver.disconnect());
   font-weight: 700;
   color: var(--primary-color);
 }
-.chart-config-row :deep(.p-select-label) {
+.chart-config-row :deep(.p-select-label),
+.chart-config-row :deep(.p-multiselect-label) {
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 0.8rem;

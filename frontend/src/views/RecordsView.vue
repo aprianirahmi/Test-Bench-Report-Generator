@@ -16,14 +16,16 @@ import {
   sensorLabel,
   toNumberOrNull,
 } from "../utils/sensors";
-import { buildChartData, buildChartOptions, isTimeChart } from "../utils/chartBuild";
+import { buildChartData, buildChartOptions, canAddY, chartYs, isTimeChart, normaliseChart } from "../utils/chartBuild";
 import { assetUrl, formatDate, formatDateTime, repairJobLabel, sessionFileName } from "../utils/format";
+import { saveErrorText, saveFile, savedToast } from "../utils/saveFile";
 
 import AutoComplete from "primevue/autocomplete";
 import Button from "primevue/button";
 import Dialog from "primevue/dialog";
 import Dropdown from "primevue/dropdown";
 import InputNumber from "primevue/inputnumber";
+import MultiSelect from "primevue/multiselect";
 import SelectButton from "primevue/selectbutton";
 import { useToast } from "primevue/usetoast";
 import { Line, Scatter } from "vue-chartjs";
@@ -108,12 +110,12 @@ function loadLayout() {
   try {
     const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) || "null");
     if (saved && Array.isArray(saved.charts) && saved.charts.length === 4) {
-      return { count: Math.min(4, Math.max(1, Number(saved.count) || 4)), charts: saved.charts };
+      return { count: Math.min(4, Math.max(1, Number(saved.count) || 4)), charts: saved.charts.map(normaliseChart) };
     }
   } catch (e) {
     /* storage unavailable: use defaults */
   }
-  return { count: 4, charts: DEFAULT_CHARTS.map((c) => ({ ...c })) };
+  return { count: 4, charts: DEFAULT_CHARTS.map(normaliseChart) };
 }
 const initialLayout = loadLayout();
 const chartCount = ref(initialLayout.count);
@@ -134,7 +136,7 @@ watch(
 // Manual command inputs. Command 7 / Command 8 (0-1300 mA) are typed in by the
 // operator and are not read from OPC UA, so there is no feedback for them.
 const MANUAL_MAX_MA = 1300;
-const plotsCommand = (key) => visibleCharts.value.some((c) => c.x === key || c.y === key);
+const plotsCommand = (key) => visibleCharts.value.some((c) => c.x === key || chartYs(c).includes(key));
 
 // --- Live data ---
 
@@ -282,23 +284,24 @@ async function downloadSessionPdf() {
   const s = session.value;
   if (!s) return;
   try {
-    const { downloadRawDataPdf } = await import("../utils/rawDataPdf");
-    const name = downloadRawDataPdf({
+    const { buildRawDataPdf } = await import("../utils/rawDataPdf");
+    const { blob, fileName } = buildRawDataPdf({
       samples: s.samples,
       charts: s.charts,
       catalog: s.catalog,
       job: s.job,
       startedAt: s.startedAt,
     });
-    sessionState.value.pdf = true;
-    toast.add({ severity: "info", summary: "Raw PDF", detail: name, life: 3000 });
+    const saved = await saveFile(blob, fileName);
+    if (!saved.cancelled) sessionState.value.pdf = true;
+    toast.add(savedToast("Raw PDF", saved));
   } catch (error) {
     console.error("PDF export failed:", error);
-    toast.add({ severity: "error", summary: "PDF Failed", detail: "Could not build the raw data PDF.", life: 4000 });
+    toast.add({ severity: "error", summary: "PDF Failed", detail: saveErrorText(error, "Could not build the raw data PDF."), life: 5000 });
   }
 }
 
-function exportSessionCSV() {
+async function exportSessionCSV() {
   const s = session.value;
   if (!s) return;
   const cols = s.catalog;
@@ -310,14 +313,16 @@ function exportSessionCSV() {
   const rows = s.samples.map((r) =>
     [r.time, r.ts, ...cols.map((c) => (r[c.key] === null || r[c.key] === undefined ? "" : r[c.key]))].map(esc).join(","),
   );
-  const blob = new Blob([[header, ...rows].join("\n")], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.setAttribute("href", url);
-  link.setAttribute("download", sessionFileName(s.startedAt, s.job, "csv"));
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  sessionState.value.csv = true;
+  // UTF-8 BOM so Excel shows units such as \u00b0C correctly.
+  const blob = new Blob(["\ufeff" + [header, ...rows].join("\r\n")], { type: "text/csv;charset=utf-8;" });
+  try {
+    const saved = await saveFile(blob, sessionFileName(s.startedAt, s.job, "csv"));
+    if (!saved.cancelled) sessionState.value.csv = true;
+    toast.add(savedToast("CSV", saved));
+  } catch (error) {
+    console.error("CSV export failed:", error);
+    toast.add({ severity: "error", summary: "CSV Failed", detail: saveErrorText(error, "Could not save the CSV file."), life: 5000 });
+  }
 }
 
 function closeSessionDialog() {
@@ -434,15 +439,36 @@ const liveCharts = computed(() =>
   })),
 );
 
+// Swap only for an X-Y chart with one Y signal.
 function swapAxes(i) {
   const c = chartConfigs.value[i];
-  if (c.x === TIME_KEY) return;
-  chartConfigs.value[i] = { x: c.y, y: c.x };
+  const ys = chartYs(c);
+  if (c.x === TIME_KEY || ys.length !== 1) return;
+  chartConfigs.value[i] = normaliseChart({ x: ys[0], ys: [c.x] });
 }
+
+// Y holds 1 to 3 signals with at most two units. Clearing every signal keeps
+// the chart as it was, so a chart is never left empty.
+function setYs(i, value) {
+  const next = [];
+  for (const k of Array.isArray(value) ? value : []) {
+    if (k && canAddY({ ys: next }, k, catalog.value)) next.push(k);
+  }
+  // A new copy also makes the picker show the kept signals again.
+  chartConfigs.value[i] = normaliseChart(next.length ? { x: chartConfigs.value[i].x, ys: next } : chartConfigs.value[i]);
+}
+// A signal used as X is taken out of Y.
+function setX(i, value) {
+  const c = chartConfigs.value[i];
+  let ys = chartYs(c).filter((k) => k !== value);
+  if (!ys.length) ys = c.x && c.x !== TIME_KEY ? [c.x] : chartYs(c);
+  chartConfigs.value[i] = normaliseChart({ x: value || TIME_KEY, ys });
+}
+const yDisabled = (i) => (opt) => !canAddY(chartConfigs.value[i], opt.value, catalog.value);
 
 function resetLayout() {
   chartCount.value = 4;
-  chartConfigs.value = DEFAULT_CHARTS.map((c) => ({ ...c }));
+  chartConfigs.value = DEFAULT_CHARTS.map(normaliseChart);
 }
 
 const imageUrl = computed(() => assetUrl(job.value?.image_path));
@@ -694,18 +720,25 @@ onBeforeUnmount(() => {
               <h3>Chart {{ i + 1 }}</h3>
               <div class="axis-pickers">
                 <label class="axis-label" :for="`chart-${i}-y`">Y</label>
-                <Dropdown
-                  v-model="chartConfigs[i].y"
+                <MultiSelect
+                  :modelValue="chartConfigs[i].ys"
                   :options="yOptions"
                   optionLabel="label"
                   optionValue="value"
+                  :optionDisabled="yDisabled(i)"
+                  :maxSelectedLabels="2"
+                  selectedItemsLabel="{0} signals"
+                  :showToggleAll="false"
                   class="header-dropdown axis-dropdown"
                   :inputId="`chart-${i}-y`"
+                  :title="'Up to 3 signals, at most 2 units'"
                   filter
+                  @update:modelValue="(v) => setYs(i, v)"
                 />
                 <label class="axis-label" :for="`chart-${i}-x`">X</label>
                 <Dropdown
-                  v-model="chartConfigs[i].x"
+                  :modelValue="chartConfigs[i].x"
+                  @update:modelValue="(v) => setX(i, v)"
                   :options="xOptions"
                   optionLabel="label"
                   optionValue="value"
@@ -719,8 +752,8 @@ onBeforeUnmount(() => {
                   rounded
                   size="small"
                   class="swap-btn"
-                  title="Swap X and Y"
-                  :disabled="c.cfg.x === TIME_KEY"
+                  title="Swap X and Y (X-Y chart with one Y signal)"
+                  :disabled="c.cfg.x === TIME_KEY || chartYs(c.cfg).length !== 1"
                   @click="swapAxes(i)"
                 />
               </div>
@@ -1267,6 +1300,7 @@ onBeforeUnmount(() => {
   min-width: 120px;
 }
 .header-dropdown :deep(.p-select-label),
+.header-dropdown :deep(.p-multiselect-label),
 .header-dropdown :deep(.p-dropdown-label) {
   padding: 0 0.5rem;
   font-size: 0.75rem;
@@ -1274,6 +1308,7 @@ onBeforeUnmount(() => {
   align-items: center;
 }
 .header-dropdown :deep(.p-select-dropdown),
+.header-dropdown :deep(.p-multiselect-dropdown),
 .header-dropdown :deep(.p-dropdown-trigger) {
   width: 28px;
 }
@@ -1495,7 +1530,8 @@ onBeforeUnmount(() => {
   max-width: 200px;
   width: auto;
 }
-.axis-dropdown :deep(.p-select-label) {
+.axis-dropdown :deep(.p-select-label),
+.axis-dropdown :deep(.p-multiselect-label) {
   display: block;
   min-width: 0;
   overflow: hidden;

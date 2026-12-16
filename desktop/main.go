@@ -18,12 +18,17 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime/debug"
+	"sync"
 
 	"github.com/wailsapp/wails/v2"
+	"github.com/wailsapp/wails/v2/pkg/logger"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"valve_database/assets"
+	"valve_database/controllers"
 	"valve_database/internal/server"
 )
 
@@ -37,6 +42,19 @@ func main() {
 			log.Println("could not switch to the executable folder: ", err)
 		}
 	}
+
+	// Diagnostics. The app has no console window, so an unexpected close would
+	// leave no trace. logs\app.log gets the log package, recovered request
+	// panics (see internal/server) and Go crash output; logs\wails.log gets the
+	// Wails and WebView2 messages.
+	if err := os.MkdirAll("logs", os.ModePerm); err == nil {
+		if f, err := os.OpenFile(filepath.Join("logs", "app.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+			log.SetOutput(f)
+			log.SetFlags(log.LstdFlags | log.Lmicroseconds)
+			_ = debug.SetCrashOutput(f, debug.CrashOptions{})
+		}
+	}
+	log.Println("---- app start")
 
 	distFS, err := fs.Sub(assets.Frontend, "frontend_dist")
 	if err != nil {
@@ -61,8 +79,41 @@ func main() {
 		AssetServer: &assetserver.Options{
 			Handler: router,
 		},
-		BackgroundColour: &options.RGBA{R: 0, G: 43, B: 73, A: 255},
+		BackgroundColour:   &options.RGBA{R: 0, G: 43, B: 73, A: 255},
+		Logger:             logger.NewFileLogger(filepath.Join("logs", "wails.log")),
+		LogLevel:           logger.INFO,
+		LogLevelProduction: logger.INFO,
+		OnStartup: func(ctx context.Context) {
+			// Report PDF, raw data PDF and CSV are saved with the Windows
+			// Save As dialog. It reopens in the folder used last time.
+			// One dialog at a time.
+			var (
+				mu      sync.Mutex
+				lastDir string
+			)
+			controllers.SetSaveDialog(func(name string) (string, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				ext := filepath.Ext(name)
+				kind := "PDF document"
+				if ext == ".csv" {
+					kind = "CSV file"
+				}
+				path, err := wruntime.SaveFileDialog(ctx, wruntime.SaveDialogOptions{
+					Title:                "Save " + name,
+					DefaultDirectory:     lastDir,
+					DefaultFilename:      name,
+					Filters:              []wruntime.FileFilter{{DisplayName: kind + " (*" + ext + ")", Pattern: "*" + ext}},
+					CanCreateDirectories: true,
+				})
+				if err == nil && path != "" {
+					lastDir = filepath.Dir(path)
+				}
+				return path, err
+			})
+		},
 		OnShutdown: func(ctx context.Context) {
+			log.Println("---- app closed normally")
 			cleanup()
 		},
 	})

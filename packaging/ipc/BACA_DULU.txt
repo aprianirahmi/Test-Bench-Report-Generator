@@ -30,7 +30,9 @@ UJI SEBELUM DIPAKAI
 - Rekam: pilih job, Timer 1 menit (atau "No timer" lalu akhiri dengan Stop, batas aman 4 jam), Start, Save as Record, buka di Generate Report.
   Pindah ke halaman lain saat merekam: rekaman tetap berjalan, pill REC tampil di topbar.
 - Repair Job: tambah job dengan gambar (PNG/JPG/WebP) dan datasheet (PDF), lalu buka Open PDF Datasheet (tampil di jendela aplikasi).
-- Uji langsung di IPC: Download Raw Data PDF, Export CSV, dan Generate PDF Report (cetak). Belum pernah diuji di WebView2 pada IPC ini.
+- Download Raw Data PDF, Export CSV, dan Generate PDF Report membuka jendela Save As Windows: pilih folder, ubah nama
+  file bila perlu, lalu Save. Cancel = tidak disimpan. Tidak ada dialog cetak dari aplikasi; cetak report dari file PDF-nya.
+- Kalau aplikasi tertutup sendiri: kirim isi folder logs\ (app.log dan wails.log) untuk dicek.
 - Record hanya bernilai bila rekaman dibuat setelah Node ID terbaca. Record lama yang kosong tetap kosong.
 - Penjagaan data: saat merekam, cabut kabel jaringan PLC sebentar. Peringatan PLC LOST/NO SIGNAL harus muncul lalu hilang saat tersambung lagi.
   Tutup aplikasi saat merekam lalu buka lagi: dialog "Unsaved recording found" harus muncul (Recover/Discard).

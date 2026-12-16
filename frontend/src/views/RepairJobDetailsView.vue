@@ -3,6 +3,7 @@ import { ref, computed, onMounted, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import api from "../services/api"
 import { assetUrl, formatDate, formatDateTime } from "../utils/format"
+import { isDesktopApp } from "../utils/saveFile"
 import AutoComplete from "primevue/autocomplete"
 import Button from "primevue/button"
 import Tabs from "primevue/tabs"
@@ -42,7 +43,8 @@ async function loadJob(id) {
 }
 function search(e) {
   const q = String(e.query || "").trim().toLowerCase()
-  suggestions.value = jobs.value.filter((j) =>
+  // Empty query (click or dropdown button): every job, newest first.
+  suggestions.value = [...jobs.value].sort((a, b) => (b.id || 0) - (a.id || 0)).filter((j) =>
     [j.job_number, j.job_name, j.serial_number, j.customer, j.valve_type].some((v) => v && String(v).toLowerCase().includes(q)),
   )
 }
@@ -61,6 +63,11 @@ const dash = (v) => (v === null || v === undefined || v === "" || v === 0 ? "-" 
 // whatever web server runs on the PC (IIS showed 404). The viewer's own toolbar
 // still offers zoom, print and save.
 const pdfViewer = ref(false)
+// In the desktop app the PDF viewer toolbar is hidden: its Save and Print
+// buttons go through the WebView2 browser process (see utils/saveFile). Zoom
+// still works with Ctrl + mouse wheel. The datasheet file itself is in the
+// app's datasheets folder.
+const viewerSrc = computed(() => datasheetUrl.value + (isDesktopApp() ? "#toolbar=0&view=FitH" : "#view=FitH"))
 function openDatasheet() { if (datasheetUrl.value) pdfViewer.value = true }
 function deleteRecord(r) {
   confirmDeleteRecord({
@@ -92,6 +99,10 @@ watch(() => route.params.id, (id) => { if (id) loadJob(id) })
           optionLabel="job_number"
           placeholder="Search Job No., Serial No., Customer, or Valve Type..."
           class="jd-ac"
+          dropdown
+          completeOnFocus
+          dropdownMode="blank"
+          scrollHeight="18rem"
           @complete="search"
           @item-select="(e) => (pending = e.value)"
         >
@@ -211,7 +222,7 @@ watch(() => route.params.id, (id) => { if (id) loadJob(id) })
       :contentStyle="{ padding: 0, height: '100%' }"
       class="pdf-viewer-dialog"
     >
-      <iframe v-if="pdfViewer && isPdf" :src="datasheetUrl + '#view=FitH'" class="pdf-viewer-frame" title="Datasheet viewer"></iframe>
+      <iframe v-if="pdfViewer && isPdf" :src="viewerSrc" class="pdf-viewer-frame" title="Datasheet viewer"></iframe>
       <img v-else-if="pdfViewer" :src="datasheetUrl" class="pdf-viewer-img" alt="Datasheet" />
     </Dialog>
   </div>
