@@ -31,6 +31,9 @@ export const LEGACY_SENSORS = [
 ];
 
 export const TIME_OPTION = { key: TIME_KEY, label: "Time", unit: "", group: "Time" };
+// Seconds since the recording started (0 s at Start).
+export const DURATION_KEY = "duration";
+export const DURATION_OPTION = { key: DURATION_KEY, label: "Duration", unit: "s", group: "Time" };
 
 // Fixed per-signal line colours (same family as the original design).
 const PALETTE = ["#00CCFF", "#10b981", "#f59e0b", "#8b5cf6", "#f97316", "#ec4899", "#14b8a6", "#64748b"];
@@ -129,7 +132,9 @@ export function axisOptions(catalog, { includeTime = false } = {}) {
     const named = dup ? { ...s, label: `${s.label} \u00b7 ${prettifyKey(s.key)}` } : s;
     return { label: sensorLabel(named), value: s.key, group: s.group };
   });
-  return includeTime ? [{ label: "Time", value: TIME_KEY, group: "Time" }, ...opts] : opts;
+  return includeTime
+    ? [{ label: "Time (clock)", value: TIME_KEY, group: "Time" }, { label: "Duration (s)", value: DURATION_KEY, group: "Time" }, ...opts]
+    : opts;
 }
 
 // Default layout: every chart over time; Y may hold several signals.

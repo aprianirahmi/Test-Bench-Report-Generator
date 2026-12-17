@@ -101,7 +101,7 @@
                 <div class="live-pill mini">{{ liveValues.pressure_1 ?? '-' }}</div>
                 <InputText
                   v-model="settings.pressure_node_1"
-                  placeholder="ns=2;s=testbench/sensors/pressure_1"
+                  placeholder="ns=2;s=plc/app/Application/sym/GVL_Measurement/g_structControllerMeas/structScaledValuePort/arAnalogSensorScaledValues/3"
                   class="p-inputtext-sm node-input"
                 />
               </div>
@@ -116,7 +116,7 @@
                 <div class="live-pill mini">{{ liveValues.pressure_2 ?? '-' }}</div>
                 <InputText
                   v-model="settings.pressure_node_2"
-                  placeholder="ns=2;s=testbench/sensors/pressure_2"
+                  placeholder="ns=2;s=plc/app/Application/sym/GVL_Measurement/g_structControllerMeas/structScaledValuePort/arAnalogSensorScaledValues/4"
                   class="p-inputtext-sm node-input"
                 />
               </div>
@@ -134,7 +134,7 @@
                 <div class="live-pill mini">{{ liveValues.flow_1 ?? '-' }}</div>
                 <InputText
                   v-model="settings.flow_node_1"
-                  placeholder="ns=2;s=testbench/sensors/flow_1"
+                  placeholder="ns=2;s=plc/app/Application/sym/GVL_Measurement/g_structControllerMeas/structScaledValuePort/arAnalogSensorScaledValues/1"
                   class="p-inputtext-sm node-input"
                 />
               </div>
@@ -149,7 +149,7 @@
                 <div class="live-pill mini">{{ liveValues.flow_2 ?? '-' }}</div>
                 <InputText
                   v-model="settings.flow_node_2"
-                  placeholder="ns=2;s=testbench/sensors/flow_2"
+                  placeholder="ns=2;s=plc/app/Application/sym/GVL_Measurement/g_structControllerMeas/structScaledValuePort/arAnalogSensorScaledValues/2"
                   class="p-inputtext-sm node-input"
                 />
               </div>
@@ -166,7 +166,7 @@
               <div class="live-pill">{{ liveValues.oil_temp ?? '-' }}</div>
               <InputText
                 v-model="settings.oil_temp_node_id"
-                placeholder="ns=2;s=testbench/sensors/oil_temp"
+                placeholder="ns=2;s=plc/app/Application/sym/GVL_Measurement/g_structControllerMeas/structScaledValuePort/arAnalogSensorScaledValues/6"
                 class="p-inputtext-sm node-input"
               />
             </div>
@@ -197,7 +197,7 @@
                 <div class="live-pill mini">{{ liveValues[`command_${ch}`] ?? '-' }}</div>
                 <InputText
                   v-model="settings[`command_node_${ch}`]"
-                  :placeholder="`ns=2;s=testbench/valve/command_${ch}`"
+                  :placeholder="`ns=2;s=plc/app/Application/sym/GVL_UserInput/g_structUserPort/structVirtualInput/rCommand${ch}`"
                   class="p-inputtext-sm ch-input"
                 />
               </div>
@@ -207,7 +207,7 @@
                 <div class="live-pill mini">{{ liveValues[`feedback_${ch}`] ?? '-' }}</div>
                 <InputText
                   v-model="settings[`feedback_node_${ch}`]"
-                  :placeholder="`ns=2;s=testbench/valve/feedback_${ch}`"
+                  :placeholder="`ns=2;s=plc/app/Application/sym/GVL_Measurement/g_structControllerMeas/structScaledValuePort/arFeedbacksScaledValues/${ch}`"
                   class="p-inputtext-sm ch-input"
                 />
               </div>
@@ -249,7 +249,7 @@
               <div class="live-pill mini">{{ liveValues[n.key] ?? '-' }}</div>
               <InputText
                 v-model="n.node_id"
-                placeholder="ns=2;s=testbench/sensors/..."
+                placeholder="ns=2;s=plc/app/Application/sym/..."
                 class="p-inputtext-sm node-input"
                 :aria-label="`Node ID of ${n.key}`"
               />

@@ -10,10 +10,11 @@ import { STATUS_OPTIONS } from "../utils/reportStatus";
 import InputText from "primevue/inputtext";
 import Dropdown from "primevue/dropdown";
 import MultiSelect from "primevue/multiselect";
+import AxisRangePopover from "../components/AxisRangePopover.vue";
 import Button from "primevue/button";
 import { useToast } from "primevue/usetoast";
 import rexrothLogo from "../assets/Bosch_Rexroth-Logo.wine.svg";
-import { BASE_SENSORS, LEGACY_SENSORS, TIME_KEY, axisOptions, discoverSensors, normaliseCustom, sensorLabel, toNumberOrNull } from "../utils/sensors";
+import { BASE_SENSORS, DURATION_KEY, LEGACY_SENSORS, TIME_KEY, axisOptions, discoverSensors, normaliseCustom, sensorLabel, toNumberOrNull } from "../utils/sensors";
 import { buildChartData, buildChartOptions, canAddY, chartTitle, chartYs, findSensor, isTimeChart, normaliseChart } from "../utils/chartBuild";
 import { LIGHT_CHART } from "../utils/chartTheme";
 import { formatDate, formatDateTime, repairJobLabel } from "../utils/format";
@@ -215,11 +216,11 @@ function firstAvailable(keys) {
 
 function defaultChartsFor() {
   const fromMeta = Array.isArray(recordMeta.value.charts) ? recordMeta.value.charts : [];
-  const known = (k) => k === TIME_KEY || chartCatalog.value.some((s) => s.key === k);
+  const known = (k) => k === TIME_KEY || k === DURATION_KEY || chartCatalog.value.some((s) => s.key === k);
   // Saved layout: { x, ys } or the older { x, y }; unknown signals are dropped.
   const valid = fromMeta
     .filter((c) => c && known(c.x || TIME_KEY))
-    .map((c) => normaliseChart({ x: c.x, ys: chartYs(c).filter(known) }))
+    .map((c) => normaliseChart({ ...c, ys: chartYs(c).filter(known) }))
     .filter((c) => c.ys.length)
     .slice(0, 4);
   if (valid.length) return valid;
@@ -300,14 +301,27 @@ function setYs(i, value) {
     if (k && canAddY({ ys: next }, k, chartCatalog.value)) next.push(k);
   }
   // A new copy also makes the picker show the kept signals again.
-  chartConfigs.value[i] = normaliseChart(next.length ? { x: chartConfigs.value[i].x, ys: next } : chartConfigs.value[i]);
+  chartConfigs.value[i] = normaliseChart(next.length ? { ...chartConfigs.value[i], ys: next } : chartConfigs.value[i]);
 }
 // A signal used as X is taken out of Y.
 function setX(i, value) {
   const c = chartConfigs.value[i];
   let ys = chartYs(c).filter((k) => k !== value);
   if (!ys.length) ys = c.x && c.x !== TIME_KEY ? [c.x] : chartYs(c);
-  chartConfigs.value[i] = normaliseChart({ x: value || TIME_KEY, ys });
+  chartConfigs.value[i] = normaliseChart({ ...c, x: value || TIME_KEY, ys });
+}
+// Manual Y-axis range per report chart; starts from the range saved with the record.
+const rangePop = ref(null);
+const rangeIdx = ref(0);
+function openRange(e, i) {
+  rangeIdx.value = i;
+  rangePop.value.open(e, chartConfigs.value[i], chartCatalog.value, `Report chart ${i + 1}`);
+}
+function applyRange(range) {
+  const c = { ...chartConfigs.value[rangeIdx.value] };
+  if (range) c.range = range;
+  else delete c.range;
+  chartConfigs.value[rangeIdx.value] = normaliseChart(c);
 }
 const yDisabled = (i) => (opt) => !canAddY(chartConfigs.value[i], opt.value, chartCatalog.value);
 
@@ -651,7 +665,10 @@ onBeforeUnmount(() => resizeObserver && resizeObserver.disconnect());
             </div>
             <div class="field">
               <label :for="`rep-${i}-x`">X</label>
-              <Dropdown :modelValue="chartConfigs[i].x" @update:modelValue="(v) => setX(i, v)" :inputId="`rep-${i}-x`" :options="xOptions" optionLabel="label" optionValue="value" class="w-full" />
+              <div class="x-row">
+                <Dropdown :modelValue="chartConfigs[i].x" @update:modelValue="(v) => setX(i, v)" :inputId="`rep-${i}-x`" :options="xOptions" optionLabel="label" optionValue="value" class="w-full" />
+                <Button icon="pi pi-sliders-v" text rounded size="small" class="range-btn" :class="{ on: chartConfigs[i].range }" title="Y-axis range" @click="openRange($event, i)" />
+              </div>
             </div>
           </div>
         </template>
@@ -912,6 +929,7 @@ onBeforeUnmount(() => resizeObserver && resizeObserver.disconnect());
       </div>
       </div>
     </main>
+    <AxisRangePopover ref="rangePop" @apply="applyRange" />
   </div>
 </template>
 
@@ -1016,6 +1034,15 @@ onBeforeUnmount(() => resizeObserver && resizeObserver.disconnect());
   text-overflow: ellipsis;
   font-size: 0.8rem;
   padding: 0.45rem 0.6rem;
+}
+.x-row {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+.range-btn.on {
+  color: #fff !important;
+  background: var(--p-primary-color, #0b5ed7) !important;
 }
 .chart-config-row .field {
   gap: 0.2rem;

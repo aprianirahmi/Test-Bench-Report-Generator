@@ -9,6 +9,7 @@ import { useTheme } from "../composables/useTheme";
 import { DARK_CHART, LIGHT_CHART } from "../utils/chartTheme";
 import {
   DEFAULT_CHARTS,
+  DURATION_KEY,
   TIME_KEY,
   axisOptions,
   discoverSensors,
@@ -26,6 +27,7 @@ import Dialog from "primevue/dialog";
 import Dropdown from "primevue/dropdown";
 import InputNumber from "primevue/inputnumber";
 import MultiSelect from "primevue/multiselect";
+import AxisRangePopover from "../components/AxisRangePopover.vue";
 import SelectButton from "primevue/selectbutton";
 import { useToast } from "primevue/usetoast";
 import { Line, Scatter } from "vue-chartjs";
@@ -434,7 +436,11 @@ const liveCharts = computed(() =>
   visibleCharts.value.map((cfg, i) => ({
     cfg,
     component: isTimeChart(cfg) ? Line : Scatter,
-    data: buildChartData(liveBuffer.value, cfg, catalog.value, { index: i }),
+    // Duration axis: 0 s at Start while recording, else the oldest point shown.
+    data: buildChartData(liveBuffer.value, cfg, catalog.value, {
+      index: i,
+      t0: isRecording.value && rec.startedAt ? new Date(rec.startedAt).getTime() : null,
+    }),
     options: buildChartOptions(cfg, catalog.value, chartTheme.value),
   })),
 );
@@ -443,7 +449,7 @@ const liveCharts = computed(() =>
 function swapAxes(i) {
   const c = chartConfigs.value[i];
   const ys = chartYs(c);
-  if (c.x === TIME_KEY || ys.length !== 1) return;
+  if (c.x === TIME_KEY || c.x === DURATION_KEY || ys.length !== 1) return;
   chartConfigs.value[i] = normaliseChart({ x: ys[0], ys: [c.x] });
 }
 
@@ -455,14 +461,28 @@ function setYs(i, value) {
     if (k && canAddY({ ys: next }, k, catalog.value)) next.push(k);
   }
   // A new copy also makes the picker show the kept signals again.
-  chartConfigs.value[i] = normaliseChart(next.length ? { x: chartConfigs.value[i].x, ys: next } : chartConfigs.value[i]);
+  chartConfigs.value[i] = normaliseChart(next.length ? { ...chartConfigs.value[i], ys: next } : chartConfigs.value[i]);
 }
 // A signal used as X is taken out of Y.
 function setX(i, value) {
   const c = chartConfigs.value[i];
   let ys = chartYs(c).filter((k) => k !== value);
   if (!ys.length) ys = c.x && c.x !== TIME_KEY ? [c.x] : chartYs(c);
-  chartConfigs.value[i] = normaliseChart({ x: value || TIME_KEY, ys });
+  chartConfigs.value[i] = normaliseChart({ ...c, x: value || TIME_KEY, ys });
+}
+// Manual Y-axis range per chart (AxisRangePopover); saved with the layout
+// and with the record, so Generate Report starts from the same range.
+const rangePop = ref(null);
+const rangeIdx = ref(0);
+function openRange(e, i) {
+  rangeIdx.value = i;
+  rangePop.value.open(e, chartConfigs.value[i], catalog.value, `Chart ${i + 1}`);
+}
+function applyRange(range) {
+  const c = { ...chartConfigs.value[rangeIdx.value] };
+  if (range) c.range = range;
+  else delete c.range;
+  chartConfigs.value[rangeIdx.value] = normaliseChart(c);
 }
 const yDisabled = (i) => (opt) => !canAddY(chartConfigs.value[i], opt.value, catalog.value);
 
@@ -746,16 +766,28 @@ onBeforeUnmount(() => {
                   :inputId="`chart-${i}-x`"
                   filter
                 />
-                <Button
-                  icon="pi pi-arrow-right-arrow-left"
-                  text
-                  rounded
-                  size="small"
-                  class="swap-btn"
-                  title="Swap X and Y (X-Y chart with one Y signal)"
-                  :disabled="c.cfg.x === TIME_KEY || chartYs(c.cfg).length !== 1"
-                  @click="swapAxes(i)"
-                />
+                <div class="axis-btns">
+                  <Button
+                    icon="pi pi-sliders-v"
+                    text
+                    rounded
+                    size="small"
+                    class="swap-btn range-btn"
+                    :class="{ on: c.cfg.range }"
+                    title="Y-axis range"
+                    @click="openRange($event, i)"
+                  />
+                  <Button
+                    icon="pi pi-arrow-right-arrow-left"
+                    text
+                    rounded
+                    size="small"
+                    class="swap-btn"
+                    title="Swap X and Y (X-Y chart with one Y signal)"
+                    :disabled="c.cfg.x === TIME_KEY || c.cfg.x === DURATION_KEY || chartYs(c.cfg).length !== 1"
+                    @click="swapAxes(i)"
+                  />
+                </div>
               </div>
             </header>
             <div class="chart-container">
@@ -884,6 +916,7 @@ onBeforeUnmount(() => {
         />
       </template>
     </Dialog>
+    <AxisRangePopover ref="rangePop" @apply="applyRange" />
   </div>
 </template>
 
@@ -1541,6 +1574,21 @@ onBeforeUnmount(() => {
 }
 .chart-header .swap-btn {
   flex-shrink: 0;
+}
+.axis-btns {
+  display: flex;
+  gap: 0.1rem;
+  flex-shrink: 0;
+}
+/* Range button filled while a manual Y range is active */
+.range-btn.on {
+  color: #fff !important;
+  background: var(--p-primary-color, #0b5ed7) !important;
+}
+@container chartcard (max-width: 420px) {
+  .axis-btns {
+    flex-direction: column;
+  }
 }
 
 /* Medium card: title on its own line, Y and X side by side below it. */

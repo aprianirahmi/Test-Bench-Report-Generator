@@ -3,6 +3,7 @@ package database
 import (
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"valve_database/models"
@@ -48,34 +49,77 @@ func ConnectDB() *gorm.DB {
 	return db
 }
 
+// Node IDs of the TFI valve test bench on ctrlX CORE (OPC UA, namespace 2).
+const (
+	measBase       = "ns=2;s=plc/app/Application/sym/GVL_Measurement/g_structControllerMeas/structScaledValuePort/"
+	analogNode     = measBase + "arAnalogSensorScaledValues/"
+	feedbackNode   = measBase + "arFeedbacksScaledValues/"
+	commandNode    = "ns=2;s=plc/app/Application/sym/GVL_UserInput/g_structUserPort/structVirtualInput/rCommand"
+	oldPlaceholder = "ns=2;s=testbench/"
+)
+
+// defaultNodes pairs every sensor field of the settings with its default.
+func defaultNodes(s *models.Settings) []struct {
+	field *string
+	value string
+} {
+	return []struct {
+		field *string
+		value string
+	}{
+		{&s.PressureNode1, analogNode + "3"},
+		{&s.PressureNode2, analogNode + "4"},
+		{&s.FlowNode1, analogNode + "1"},
+		{&s.FlowNode2, analogNode + "2"},
+		{&s.OilTempNodeID, analogNode + "6"},
+		{&s.CommandNode1, commandNode + "1"},
+		{&s.CommandNode2, commandNode + "2"},
+		{&s.CommandNode3, commandNode + "3"},
+		{&s.CommandNode4, commandNode + "4"},
+		{&s.CommandNode5, commandNode + "5"},
+		{&s.CommandNode6, commandNode + "6"},
+		{&s.FeedbackNode1, feedbackNode + "1"},
+		{&s.FeedbackNode2, feedbackNode + "2"},
+		{&s.FeedbackNode3, feedbackNode + "3"},
+		{&s.FeedbackNode4, feedbackNode + "4"},
+		{&s.FeedbackNode5, feedbackNode + "5"},
+		{&s.FeedbackNode6, feedbackNode + "6"},
+	}
+}
+
+// initDefaultSettings creates the settings row with the test bench node IDs.
+// On an existing database it fills only node fields that are empty or still
+// hold an old placeholder (ns=2;s=testbench/...); node IDs entered in
+// Settings are never overwritten.
 func initDefaultSettings(db *gorm.DB) {
 	var s models.Settings
 	if err := db.First(&s, 1).Error; err != nil {
-		defaultSettings := models.Settings{
+		s = models.Settings{
 			ID:                  1,
 			OpcUaAddress:        "opc.tcp://127.0.0.1:4840",
 			OpcUaSecurityPolicy: "None",
 			OpcUaSecurityMode:   "None",
-			OutputTriggerNodeID: "ns=2;s=plc/app/Application/sym/PLC_PRG/output",
-			HpuStatusNodeID:     "ns=2;s=plc/app/Application/sym/PLC_PRG/output",
-			PressureNode1:       "ns=2;s=testbench/sensors/pressure",
-			PressureNode2:       "",
-			FlowNode1:           "ns=2;s=testbench/sensors/flow",
-			FlowNode2:           "",
-			CommandNode1:        "ns=2;s=testbench/sensors/command",
-			FeedbackNode1:       "ns=2;s=testbench/sensors/feedback",
-			CommandNode2:        "ns=2;s=testbench/valve/command_2",
-			FeedbackNode2:       "ns=2;s=testbench/valve/feedback_2",
-			CommandNode3:        "ns=2;s=testbench/valve/command_3",
-			FeedbackNode3:       "ns=2;s=testbench/valve/feedback_3",
-			CommandNode4:        "ns=2;s=testbench/valve/command_4",
-			FeedbackNode4:       "ns=2;s=testbench/valve/feedback_4",
-			CommandNode5:        "ns=2;s=testbench/valve/command_5",
-			FeedbackNode5:       "ns=2;s=testbench/valve/feedback_5",
-			CommandNode6:        "ns=2;s=testbench/valve/command_6",
-			FeedbackNode6:       "ns=2;s=testbench/valve/feedback_6",
 		}
-		db.Create(&defaultSettings)
+		for _, n := range defaultNodes(&s) {
+			*n.field = n.value
+		}
+		db.Create(&s)
+		return
+	}
+
+	filled := 0
+	for _, n := range defaultNodes(&s) {
+		if *n.field == "" || strings.HasPrefix(*n.field, oldPlaceholder) {
+			*n.field = n.value
+			filled++
+		}
+	}
+	if filled > 0 {
+		if err := db.Save(&s).Error; err != nil {
+			log.Printf("Could not fill default node IDs: %v", err)
+			return
+		}
+		log.Printf("Filled %d empty or placeholder node IDs with the test bench defaults.", filled)
 	}
 }
 
